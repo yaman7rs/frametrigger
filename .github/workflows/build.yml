@@ -1,0 +1,67 @@
+name: Test and build FrameTrigger (Windows)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]          # a tag like v0.3.0 publishes the .exe on the Releases page
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -r requirements-dev.txt
+      - name: Tests (on real Windows)
+        run: python -m pytest -q
+      - name: Stamp version and update address (release builds)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: python
+        run: |
+          tag = "${{ github.ref_name }}".lstrip("v")
+          repo = "${{ github.repository }}"
+          with open("frametrigger/_build_info.py", "w") as f:
+              f.write(f'VERSION = "{tag}"\n')
+              f.write(f'UPDATE_URL = "https://github.com/{repo}/releases/latest/download/update.json"\n')
+      - name: Build
+        run: python -m PyInstaller --noconfirm FrameTrigger.spec
+      - name: Write update.json (release builds)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: python
+        env:
+          SIGNING_KEY: ${{ secrets.FT_SIGNING_KEY }}
+        run: |
+          import hashlib, json, os, subprocess, pathlib
+          exe = pathlib.Path("dist/FrameTrigger.exe").read_bytes()
+          tag = "${{ github.ref_name }}"
+          info = {"app": "FrameTrigger", "version": tag.lstrip("v"),
+                  "url": f"https://github.com/${{ github.repository }}/releases/download/{tag}/FrameTrigger.exe",
+                  "sha256": hashlib.sha256(exe).hexdigest(), "size": len(exe),
+                  "notes": os.environ.get("RELEASE_NOTES", "")}
+          pathlib.Path("dist/update.json").write_text(json.dumps(info, indent=1))
+          key = os.environ.get("SIGNING_KEY", "")
+          if key:  # optional: sign it (the app then refuses unsigned updates)
+              kp = pathlib.Path(os.environ["RUNNER_TEMP"]) / "key.pem"
+              kp.write_text(key)
+              subprocess.run(["python", "tools/sign_catalog.py", "sign-file", "dist/update.json", str(kp)], check=True)
+              kp.unlink()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrameTrigger
+          path: dist/FrameTrigger.exe
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/FrameTrigger.exe
+            dist/update.json
+            dist/update.json.sig

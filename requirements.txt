@@ -1,0 +1,6 @@
+mss==10.2.0
+numpy==2.5.5
+pillow==13.0.0
+opencv-python-headless==5.1.0.95
+customtkinter==6.0.0
+cryptography==50.0.2
